@@ -1,4 +1,4 @@
-import { COMBO_GRACE_MOVES } from '../engine/gameEngine';
+import { COMBO_GRACE_MOVES, getDifficultyProfile } from '../engine/gameEngine';
 import { ADVENTURE_LEVELS, getAdventureLevel } from '../engine/levels';
 import type { GameMode } from '../engine/types';
 
@@ -27,6 +27,7 @@ export function ScoreHud({
 }: ScoreHudProps) {
   const level = getAdventureLevel(levelId);
   const graceRemaining = Math.max(0, COMBO_GRACE_MOVES - movesSinceClear);
+  const difficulty = getDifficultyProfile(displayScore, mode, levelId);
 
   return (
     <section
@@ -140,7 +141,7 @@ export function ScoreHud({
         </div>
       )}
 
-      <div className="min-h-[24px] flex items-center justify-between px-1">
+      <div className="min-h-[24px] flex items-center justify-between gap-2 px-1">
         {combo >= 1 ? (
           <div className="flex items-center gap-2">
             <span
@@ -174,12 +175,30 @@ export function ScoreHud({
           </div>
         ) : (
           <span
-            className="text-xs font-medium"
+            className="text-xs font-medium truncate"
             style={{ color: 'var(--text-muted)' }}
           >
             {mode === 'adventure'
               ? level.subtitle
               : 'Clear full rows or columns to build combos'}
+          </span>
+        )}
+
+        {mode === 'classic' && (
+          <span
+            className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+            title={
+              difficulty.nextThreshold !== null
+                ? `Next difficulty at ${difficulty.nextThreshold.toLocaleString()} pts`
+                : 'Maximum difficulty tier'
+            }
+          >
+            {difficulty.label}
           </span>
         )}
       </div>

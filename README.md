@@ -7,6 +7,7 @@ A responsive, tactile 8x8 block puzzle web game featuring **Classic Endless** mo
 - **Classic Endless Mode**: Score points by placing polyominoes and clearing full horizontal rows or vertical columns. Includes persistent Best Score tracking via `localStorage`.
 - **8-Stage Adventure Mode**: Handcrafted starting boards with diamond-marked gem targets across 8 stages (*Crossroads* through *Grand Finale*).
 - **Smart Solvable Tray Generator**: Each wave of 3 blocks checks multi-step playability on the current board to avoid unfair deadlocks on open boards.
+- **Opening Clear-Table Assist & 4-Tier Progressive Difficulty**: Early waves (`Starter`, `< 400` pts) deal easy pieces tuned for full-line and All Clear table sweeps, then scale through `Rising` (`400`), `Challenging` (`1,200`), and `Master` (`2,500`).
 - **Combo & All-Clear System**: Chain clears within a 3-placement grace window to escalate your combo multiplier, or clear the entire 8x8 board for a `+300` All Clear bonus.
 - **Tactile Visuals & Effects**: 3D beveled jewel tiles, live ghost placement preview with impending line-clear highlights, HTML5 Canvas shatter shards, subtle multi-line shake, and Dark Slate / Warm Birch Light themes.
 - **Procedural Audio**: Zero-asset Web Audio API synthesizer with pentatonic combo pitch progression and mute toggle.

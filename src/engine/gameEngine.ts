@@ -1,10 +1,17 @@
 import { ADVENTURE_LEVELS, getAdventureLevel } from './levels';
-import { BLOCK_COLORS, PIECE_DEFINITIONS } from './pieces';
+import {
+  BLOCK_COLORS,
+  getPieceDefinitionById,
+  OPENING_ALL_CLEAR_SETS,
+  PIECE_DEFINITIONS,
+} from './pieces';
 import type {
   BlockColor,
   Board,
   ClearedCellInfo,
   ClearResult,
+  DifficultyProfile,
+  GameMode,
   GameState,
   GridCoord,
   PieceDefinition,
@@ -16,6 +23,119 @@ import type {
 export const BOARD_SIZE = 8;
 export const COMBO_GRACE_MOVES = 3;
 export const ALL_CLEAR_BONUS = 300;
+
+export const DIFFICULTY_THRESHOLDS = {
+  rising: 400,
+  challenging: 1200,
+  master: 2500,
+} as const;
+
+export interface GenerateTrayOptions {
+  score?: number;
+  mode?: GameMode;
+  levelId?: number;
+}
+
+export interface TrayClearPotential {
+  solvable: boolean;
+  canAllClear: boolean;
+  finalAllClear: boolean;
+  maxLinesCleared: number;
+  minRemainingCells: number;
+}
+
+export function getDifficultyProfile(
+  score: number,
+  mode: GameMode = 'classic',
+  levelId = 1,
+): DifficultyProfile {
+  if (mode === 'adventure') {
+    if (levelId <= 2) {
+      return score < 250
+        ? {
+            tier: 'starter',
+            label: 'Starter',
+            nextThreshold: null,
+            allowedTiers: ['easy'],
+            assistStrength: 'high',
+          }
+        : {
+            tier: 'rising',
+            label: 'Rising',
+            nextThreshold: null,
+            allowedTiers: ['easy', 'medium'],
+            assistStrength: 'medium',
+          };
+    }
+    if (levelId <= 5) {
+      return score < 500
+        ? {
+            tier: 'rising',
+            label: 'Rising',
+            nextThreshold: null,
+            allowedTiers: ['easy', 'medium'],
+            assistStrength: 'medium',
+          }
+        : {
+            tier: 'challenging',
+            label: 'Challenging',
+            nextThreshold: null,
+            allowedTiers: ['easy', 'medium', 'hard'],
+            assistStrength: 'low',
+          };
+    }
+    return score < 600
+      ? {
+          tier: 'challenging',
+          label: 'Challenging',
+          nextThreshold: null,
+          allowedTiers: ['easy', 'medium', 'hard'],
+          assistStrength: 'low',
+        }
+      : {
+          tier: 'master',
+          label: 'Master',
+          nextThreshold: null,
+          allowedTiers: ['easy', 'medium', 'hard'],
+          assistStrength: 'none',
+        };
+  }
+
+  if (score < DIFFICULTY_THRESHOLDS.rising) {
+    return {
+      tier: 'starter',
+      label: 'Starter',
+      nextThreshold: DIFFICULTY_THRESHOLDS.rising,
+      allowedTiers: ['easy'],
+      assistStrength: 'high',
+    };
+  }
+  if (score < DIFFICULTY_THRESHOLDS.challenging) {
+    return {
+      tier: 'rising',
+      label: 'Rising',
+      nextThreshold: DIFFICULTY_THRESHOLDS.challenging,
+      allowedTiers: ['easy', 'medium'],
+      assistStrength: 'medium',
+    };
+  }
+  if (score < DIFFICULTY_THRESHOLDS.master) {
+    return {
+      tier: 'challenging',
+      label: 'Challenging',
+      nextThreshold: DIFFICULTY_THRESHOLDS.master,
+      allowedTiers: ['easy', 'medium', 'hard'],
+      assistStrength: 'low',
+    };
+  }
+  return {
+    tier: 'master',
+    label: 'Master',
+    nextThreshold: null,
+    allowedTiers: ['easy', 'medium', 'hard'],
+    assistStrength: 'none',
+  };
+}
 
 let uidCounter = 0;
 function nextUid(prefix: string): string {
@@ -310,6 +430,210 @@ export function isTraySolvable(
   return false;
 }
 
+function countOccupiedCells(board: Board): number {
+  let count = 0;
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      if (board[r][c] !== null) count++;
+    }
+  }
+  return count;
+}
+
+function getMaxLineFillCount(board: Board): number {
+  let maxFill = 0;
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    let rowCount = 0;
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      if (board[r][c] !== null) rowCount++;
+    }
+    if (rowCount > maxFill) maxFill = rowCount;
+  }
+  for (let c = 0; c < BOARD_SIZE; c++) {
+    let colCount = 0;
+    for (let r = 0; r < BOARD_SIZE; r++) {
+      if (board[r][c] !== null) colCount++;
+    }
+    if (colCount > maxFill) maxFill = colCount;
+  }
+  return maxFill;
+}
+
+function findBestSinglePlacement(
+  board: Board,
+  matrix: PieceMatrix,
+): {
+  nextBoard: Board;
+  linesCleared: number;
+  isAllClear: boolean;
+  remainingCells: number;
+} | null {
+  const maxR = BOARD_SIZE - matrix.length;
+  const maxC = BOARD_SIZE - (matrix[0]?.length ?? 0);
+
+  let best: {
+    nextBoard: Board;
+    linesCleared: number;
+    isAllClear: boolean;
+    remainingCells: number;
+    heuristic: number;
+  } | null = null;
+
+  for (let r = 0; r <= maxR; r++) {
+    for (let c = 0; c <= maxC; c++) {
+      if (!canPlacePiece(board, matrix, r, c)) continue;
+      const sim = applyPlacement(
+        board,
+        { matrix, color: 'cyan' },
+        r,
+        c,
+        0,
+        0,
+      );
+      if (!sim) continue;
+
+      const remainingCells = countOccupiedCells(sim.newBoard);
+      const maxLineFill = getMaxLineFillCount(sim.newBoard);
+      const heuristic =
+        (sim.isAllClear ? 10000 : 0) +
+        sim.linesCleared * 500 +
+        maxLineFill * 8 -
+        remainingCells;
+
+      if (!best || heuristic > best.heuristic) {
+        best = {
+          nextBoard: sim.newBoard,
+          linesCleared: sim.linesCleared,
+          isAllClear: sim.isAllClear,
+          remainingCells,
+          heuristic,
+        };
+      }
+    }
+  }
+
+  return best
+    ? {
+        nextBoard: best.nextBoard,
+        linesCleared: best.linesCleared,
+        isAllClear: best.isAllClear,
+        remainingCells: best.remainingCells,
+      }
+    : null;
+}
+
+export function evaluateTrayClearPotential(
+  board: Board,
+  matrices: PieceMatrix[],
+): TrayClearPotential {
+  if (matrices.length === 0) {
+    const remaining = countOccupiedCells(board);
+    return {
+      solvable: true,
+      canAllClear: remaining === 0,
+      finalAllClear: remaining === 0,
+      maxLinesCleared: 0,
+      minRemainingCells: remaining,
+    };
+  }
+
+  let bestResult: TrayClearPotential = {
+    solvable: false,
+    canAllClear: false,
+    finalAllClear: false,
+    maxLinesCleared: 0,
+    minRemainingCells: BOARD_SIZE * BOARD_SIZE,
+  };
+
+  for (let i = 0; i < matrices.length; i++) {
+    const placement = findBestSinglePlacement(board, matrices[i]);
+    if (!placement) continue;
+
+    const remaining = matrices.filter((_, idx) => idx !== i);
+    const sub = evaluateTrayClearPotential(placement.nextBoard, remaining);
+    if (!sub.solvable) continue;
+
+    const totalLines = placement.linesCleared + sub.maxLinesCleared;
+    const anyAllClear = placement.isAllClear || sub.canAllClear;
+    const finalAllClear = sub.finalAllClear;
+
+    const candidateScore =
+      (finalAllClear ? 200000 : 0) +
+      (anyAllClear ? 100000 : 0) +
+      totalLines * 1000 -
+      sub.minRemainingCells * 10;
+
+    const currentBestScore = !bestResult.solvable
+      ? -Infinity
+      : (bestResult.finalAllClear ? 200000 : 0) +
+        (bestResult.canAllClear ? 100000 : 0) +
+        bestResult.maxLinesCleared * 1000 -
+        bestResult.minRemainingCells * 10;
+
+    if (candidateScore > currentBestScore) {
+      bestResult = {
+        solvable: true,
+        canAllClear: anyAllClear,
+        finalAllClear,
+        maxLinesCleared: totalLines,
+        minRemainingCells: sub.minRemainingCells,
+      };
+    }
+  }
+
+  return bestResult;
+}
+
+function findInstantClearDefinitions(
+  board: Board,
+  pool: readonly PieceDefinition[],
+): PieceDefinition[] {
+  const result: PieceDefinition[] = [];
+  for (const def of pool) {
+    const maxR = BOARD_SIZE - def.matrix.length;
+    const maxC = BOARD_SIZE - (def.matrix[0]?.length ?? 0);
+    let clearsLine = false;
+
+    for (let r = 0; r <= maxR && !clearsLine; r++) {
+      for (let c = 0; c <= maxC && !clearsLine; c++) {
+        if (!canPlacePiece(board, def.matrix, r, c)) continue;
+        const preview = getPlacementPreview(board, def.matrix, r, c);
+        if (preview.clearingRows.length > 0 || preview.clearingCols.length > 0) {
+          clearsLine = true;
+        }
+      }
+    }
+
+    if (clearsLine) {
+      result.push(def);
+    }
+  }
+  return result;
+}
+
+function getTierPool(profile: DifficultyProfile): PieceDefinition[] {
+  const allowed = new Set(profile.allowedTiers);
+  return PIECE_DEFINITIONS.filter((d) => allowed.has(d.tier)).map((d) => {
+    if (profile.tier !== 'master') return d;
+    const adjustedWeight =
+      d.tier === 'hard'
+        ? d.weight * 1.6
+        : d.id === 'dot-1x1' || d.id.startsWith('domino-')
+          ? Math.max(1, d.weight * 0.6)
+          : d.weight;
+    return { ...d, weight: adjustedWeight };
+  });
+}
+
+function shuffleArray<T>(items: T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 function pickWeightedDefinition(
   definitions: readonly PieceDefinition[],
   rng: () => number,
@@ -350,38 +674,146 @@ function toTrayPieces(
 
 export function generateSmartTray(
   board: Board,
-  rng: () => number = Math.random,
+  optionsOrRng: GenerateTrayOptions | (() => number) = {},
+  maybeRng?: () => number,
 ): TrayPiece[] {
-  const MAX_ATTEMPTS = 40;
+  const rng = typeof optionsOrRng === 'function' ? optionsOrRng : (maybeRng ?? Math.random);
+  const options: GenerateTrayOptions =
+    typeof optionsOrRng === 'function' ? {} : optionsOrRng;
 
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const d1 = pickWeightedDefinition(PIECE_DEFINITIONS, rng);
-    const d2 = pickWeightedDefinition(PIECE_DEFINITIONS, rng);
-    const d3 = pickWeightedDefinition(PIECE_DEFINITIONS, rng);
+  const score = options.score ?? 0;
+  const mode = options.mode ?? 'classic';
+  const levelId = options.levelId ?? 1;
+  const profile = getDifficultyProfile(score, mode, levelId);
+  const pool = getTierPool(profile);
 
-    if (d1.id === d2.id && d2.id === d3.id) continue;
+  // Opening / Empty-board All-Clear assist for early players
+  if (isBoardEmpty(board) && profile.assistStrength === 'high') {
+    const setIds =
+      OPENING_ALL_CLEAR_SETS[Math.floor(rng() * OPENING_ALL_CLEAR_SETS.length)];
+    const defs = setIds
+      .map((id) => getPieceDefinitionById(id))
+      .filter((d): d is PieceDefinition => Boolean(d));
+    if (defs.length === 3) {
+      return toTrayPieces(shuffleArray(defs, rng), rng);
+    }
+  }
 
-    if (isTraySolvable(board, [d1.matrix, d2.matrix, d3.matrix])) {
-      return toTrayPieces([d1, d2, d3], rng);
+  // High / Medium clear-table assist on non-empty boards
+  if (
+    profile.assistStrength === 'high' ||
+    profile.assistStrength === 'medium'
+  ) {
+    const candidateTarget = profile.assistStrength === 'high' ? 36 : 24;
+    const instantClearDefs = findInstantClearDefinitions(board, pool);
+    const candidates: Array<{
+      defs: PieceDefinition[];
+      rankScore: number;
+    }> = [];
+
+    for (let attempt = 0; attempt < candidateTarget * 2 && candidates.length < candidateTarget; attempt++) {
+      const useInstant =
+        instantClearDefs.length > 0 &&
+        (profile.assistStrength === 'high' ? attempt % 2 === 0 : attempt % 3 === 0);
+
+      const d1 = useInstant
+        ? instantClearDefs[Math.floor(rng() * instantClearDefs.length)]
+        : pickWeightedDefinition(pool, rng);
+      const d2 = pickWeightedDefinition(pool, rng);
+      const d3 = pickWeightedDefinition(pool, rng);
+
+      if (d1.id === d2.id && d2.id === d3.id) continue;
+
+      const evalResult = evaluateTrayClearPotential(board, [
+        d1.matrix,
+        d2.matrix,
+        d3.matrix,
+      ]);
+      if (!evalResult.solvable) continue;
+
+      const rankScore =
+        (evalResult.finalAllClear ? 200000 : 0) +
+        (evalResult.canAllClear ? 100000 : 0) +
+        evalResult.maxLinesCleared * 1000 -
+        evalResult.minRemainingCells * 10 +
+        rng();
+
+      candidates.push({
+        defs: shuffleArray([d1, d2, d3], rng),
+        rankScore,
+      });
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.rankScore - a.rankScore);
+      const useTop =
+        profile.assistStrength === 'high' || rng() < 0.7;
+      const chosen = useTop
+        ? candidates[0]
+        : candidates[Math.floor(rng() * Math.min(candidates.length, 6))];
+      return toTrayPieces(chosen.defs, rng);
+    }
+  }
+
+  // Low assist (Challenging) or None (Master)
+  if (profile.assistStrength === 'low') {
+    let fallbackDefs: PieceDefinition[] | null = null;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const d1 = pickWeightedDefinition(pool, rng);
+      const d2 = pickWeightedDefinition(pool, rng);
+      const d3 = pickWeightedDefinition(pool, rng);
+      if (d1.id === d2.id && d2.id === d3.id) continue;
+
+      const evalResult = evaluateTrayClearPotential(board, [
+        d1.matrix,
+        d2.matrix,
+        d3.matrix,
+      ]);
+      if (!evalResult.solvable) continue;
+
+      if (evalResult.maxLinesCleared > 0) {
+        return toTrayPieces([d1, d2, d3], rng);
+      }
+      if (!fallbackDefs) {
+        fallbackDefs = [d1, d2, d3];
+      }
+    }
+    if (fallbackDefs) {
+      return toTrayPieces(fallbackDefs, rng);
+    }
+  } else {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const d1 = pickWeightedDefinition(pool, rng);
+      const d2 = pickWeightedDefinition(pool, rng);
+      const d3 = pickWeightedDefinition(pool, rng);
+
+      if (d1.id === d2.id && d2.id === d3.id) continue;
+
+      if (isTraySolvable(board, [d1.matrix, d2.matrix, d3.matrix])) {
+        return toTrayPieces([d1, d2, d3], rng);
+      }
     }
   }
 
   // Tight board fallback: guarantee at least one fitting piece when any exists
-  const fitting = PIECE_DEFINITIONS.filter((d) =>
-    canPieceFitAnywhere(board, d.matrix),
-  );
+  const tierFitting = pool.filter((d) => canPieceFitAnywhere(board, d.matrix));
+  const fitting =
+    tierFitting.length > 0
+      ? tierFitting
+      : PIECE_DEFINITIONS.filter((d) => canPieceFitAnywhere(board, d.matrix));
+
   if (fitting.length > 0) {
     const first = fitting[Math.floor(rng() * fitting.length)];
-    const second = pickWeightedDefinition(PIECE_DEFINITIONS, rng);
-    const third = pickWeightedDefinition(PIECE_DEFINITIONS, rng);
-    return toTrayPieces([first, second, third], rng);
+    const second = pickWeightedDefinition(pool, rng);
+    const third = pickWeightedDefinition(pool, rng);
+    return toTrayPieces(shuffleArray([first, second, third], rng), rng);
   }
 
   return toTrayPieces(
     [
-      pickWeightedDefinition(PIECE_DEFINITIONS, rng),
-      pickWeightedDefinition(PIECE_DEFINITIONS, rng),
-      pickWeightedDefinition(PIECE_DEFINITIONS, rng),
+      pickWeightedDefinition(pool, rng),
+      pickWeightedDefinition(pool, rng),
+      pickWeightedDefinition(pool, rng),
     ],
     rng,
   );
@@ -393,7 +825,7 @@ export function createClassicGame(
   rng: () => number = Math.random,
 ): GameState {
   const board = createEmptyBoard();
-  const tray = generateSmartTray(board, rng);
+  const tray = generateSmartTray(board, { score: 0, mode: 'classic' }, rng);
   return {
     mode: 'classic',
     levelId: 1,
@@ -437,7 +869,11 @@ export function createAdventureGame(
   }
 
   const gemsTarget = countGemsOnBoard(board);
-  const tray = generateSmartTray(board, rng);
+  const tray = generateSmartTray(
+    board,
+    { score: 0, mode: 'adventure', levelId: level.id },
+    rng,
+  );
   const status = canAnyPieceFit(board, tray) ? 'playing' : 'gameover';
 
   return {
@@ -525,7 +961,15 @@ export function playMove(
   }
 
   if (nextTray.every((p) => p.placed)) {
-    nextTray = generateSmartTray(result.newBoard, rng);
+    nextTray = generateSmartTray(
+      result.newBoard,
+      {
+        score: nextScore,
+        mode: state.mode,
+        levelId: state.levelId,
+      },
+      rng,
+    );
   }
 
   const stillPlayable = canAnyPieceFit(result.newBoard, nextTray);

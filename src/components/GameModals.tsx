@@ -417,6 +417,11 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           <strong>Adventure Mode:</strong> Break all diamond-marked gem blocks
           across 8 handcrafted stages.
         </p>
+        <p>
+          <strong>Difficulty Progression:</strong> Classic mode opens with
+          easy clear-friendly blocks and introduces harder shapes at 400,
+          1,200, and 2,500 points.
+        </p>
 
         <div
           className="p-3 rounded-xl space-y-1.5 text-xs"

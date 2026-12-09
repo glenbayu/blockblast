@@ -7,12 +7,26 @@ import {
   createAdventureGame,
   createClassicGame,
   createEmptyBoard,
+  evaluateTrayClearPotential,
   generateSmartTray,
+  getDifficultyProfile,
   getPlacementPreview,
   isTraySolvable,
   playMove,
 } from '../gameEngine';
+import { getPieceDefinitionById } from '../pieces';
 import type { Board, TrayPiece } from '../types';
+
+function createSeededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 function fillCell(board: Board, r: number, c: number, gem = false): void {
   board[r][c] = { color: 'royal', gem, id: `cell-${r}-${c}` };
@@ -272,5 +286,88 @@ describe('Block Blast Game Engine', () => {
     expect(move!.nextState.gemsRemaining).toBe(0);
     expect(move!.nextState.status).toBe('levelclear');
     expect(move!.nextState.completedLevels).toContain(1);
+  });
+
+  it('maps score boundaries cleanly in getDifficultyProfile', () => {
+    expect(getDifficultyProfile(0).tier).toBe('starter');
+    expect(getDifficultyProfile(399).tier).toBe('starter');
+    expect(getDifficultyProfile(400).tier).toBe('rising');
+    expect(getDifficultyProfile(1199).tier).toBe('rising');
+    expect(getDifficultyProfile(1200).tier).toBe('challenging');
+    expect(getDifficultyProfile(2499).tier).toBe('challenging');
+    expect(getDifficultyProfile(2500).tier).toBe('master');
+  });
+
+  it('spawns easy all-clear opening waves on game start', () => {
+    const rng = createSeededRng(1337);
+    for (let i = 0; i < 15; i++) {
+      const game = createClassicGame(0, [], rng);
+      for (const piece of game.tray) {
+        const def = getPieceDefinitionById(piece.defId);
+        expect(def?.tier).toBe('easy');
+      }
+      const potential = evaluateTrayClearPotential(
+        game.board,
+        game.tray.map((p) => p.matrix),
+      );
+      expect(potential.solvable).toBe(true);
+      expect(potential.canAllClear).toBe(true);
+      expect(potential.finalAllClear).toBe(true);
+    }
+  });
+
+  it('assists early non-empty boards with easy clear-friendly waves', () => {
+    const rng = createSeededRng(42);
+    const board = createEmptyBoard();
+    // 5 cells in row 0; placing a 3-bar clears the entire table
+    for (let c = 0; c < 5; c++) {
+      fillCell(board, 0, c);
+    }
+
+    const tray = generateSmartTray(board, { score: 100, mode: 'classic' }, rng);
+    expect(tray).toHaveLength(3);
+    for (const piece of tray) {
+      expect(getPieceDefinitionById(piece.defId)?.tier).toBe('easy');
+    }
+    const potential = evaluateTrayClearPotential(
+      board,
+      tray.map((p) => p.matrix),
+    );
+    expect(potential.solvable).toBe(true);
+    expect(potential.canAllClear || potential.maxLinesCleared >= 1).toBe(true);
+  });
+
+  it('excludes hard pieces in rising tier and unlocks them in master tier', () => {
+    const rng = createSeededRng(999);
+    const board = createEmptyBoard();
+
+    for (let i = 0; i < 15; i++) {
+      const risingTray = generateSmartTray(
+        board,
+        { score: 600, mode: 'classic' },
+        rng,
+      );
+      for (const piece of risingTray) {
+        expect(getPieceDefinitionById(piece.defId)?.tier).not.toBe('hard');
+      }
+    }
+
+    let sawHard = false;
+    for (let i = 0; i < 40; i++) {
+      const masterTray = generateSmartTray(
+        board,
+        { score: 3000, mode: 'classic' },
+        rng,
+      );
+      if (
+        masterTray.some(
+          (p) => getPieceDefinitionById(p.defId)?.tier === 'hard',
+        )
+      ) {
+        sawHard = true;
+        break;
+      }
+    }
+    expect(sawHard).toBe(true);
   });
 });

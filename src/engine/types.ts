@@ -17,12 +17,25 @@ export type Board = (CellData | null)[][];
 
 export type PieceMatrix = number[][];
 
+export type PieceTier = 'easy' | 'medium' | 'hard';
+
+export type DifficultyTier = 'starter' | 'rising' | 'challenging' | 'master';
+
+export interface DifficultyProfile {
+  tier: DifficultyTier;
+  label: string;
+  nextThreshold: number | null;
+  allowedTiers: PieceTier[];
+  assistStrength: 'high' | 'medium' | 'low' | 'none';
+}
+
 export interface PieceDefinition {
   id: string;
   name: string;
   matrix: PieceMatrix;
   weight: number;
   cellCount: number;
+  tier: PieceTier;
 }
 
 export interface TrayPiece {
